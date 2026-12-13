@@ -1,0 +1,41 @@
+{
+  "name": "@lupupa/kit",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "types": "./dist/index.d.ts",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json && tsc-alias -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint src tests scripts *.js *.ts",
+    "test": "vitest run",
+    "test:browser": "node scripts/browser.mjs",
+    "test:package": "node scripts/package.mjs",
+    "prepack": "npm run typecheck && npm run lint && npm test && npm run build",
+    "lint:fix": "eslint src tests scripts *.js *.ts --fix"
+  },
+  "dependencies": {
+    "rxjs": "7.8.2"
+  },
+  "devDependencies": {
+    "@stylistic/eslint-plugin": "6.1.0",
+    "@types/node": "22.19.1",
+    "eslint": "9.39.1",
+    "playwright": "1.56.1",
+    "tsc-alias": "1.9.12",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.75.0",
+    "vitest": "4.1.12"
+  }
+}

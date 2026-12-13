@@ -1,0 +1,22 @@
+<!doctype html><html><head><script type="importmap">{"imports":{"rxjs":"/node_modules/rxjs/dist/esm/index.js","tslib":"/node_modules/tslib/tslib.es6.mjs"}}</script></head><body><div id="root"><i>end</i></div><script type="module">
+import { BehaviorSubject, Subscription } from 'rxjs';
+import { createList } from '/dist/index.js';
+try {
+const owners = new Map(), records = new Map(); let sequence=0;
+const items = {get:id=>records.get(id)?.value, observe:id=>records.get(id)};
+const entities = {
+ get:id=>owners.get(id)?.value, observe:id=>owners.get(id),
+ create(){ const id=String(++sequence); records.set(id,new BehaviorSubject(['a'])); owners.set(id,new BehaviorSubject({items:id})); return id; },
+ delete(id){ const owner=owners.get(id); if(!owner)return; owners.delete(id); owner.next(undefined); owner.complete(); const record=records.get(id); records.delete(id); record.next(undefined); record.complete(); }
+};
+const root=document.querySelector('#root'), before=root.firstChild, scope=new Subscription(); let id;
+const errors=[];
+createList({entities,items})(context=>{id=context.id;return (parent,before,child)=>{
+ const text=document.createTextNode('');parent.insertBefore(text,before);child.add(()=>text.remove());child.add(context.items$.subscribe(v=>text.textContent=v.join(',')));
+};})(root,before,scope,e=>errors.push(e));
+if(root.textContent!=='aend')throw Error('initial insertion');
+records.get(id).next(['b','c']);if(root.textContent!=='b,cend')throw Error('update');
+scope.unsubscribe();if(root.textContent!=='end'||owners.size||records.size||errors.length)throw Error('cleanup');
+window.result='ok';
+} catch(error){window.result=String(error.stack);}
+</script></body></html>
