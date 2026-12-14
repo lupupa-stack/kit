@@ -10,6 +10,12 @@ data through synchronous read and write callbacks.
 The current API provides item lists, selection, and navigation. The examples
 below demonstrate these capabilities.
 
+## Installation
+
+```sh
+npm install @lupupa/kit
+```
+
 ## Usage
 
 ```ts
