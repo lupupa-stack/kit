@@ -1,6 +1,30 @@
 {
   "name": "@lupupa/kit",
   "version": "0.2.0",
+  "description": "Framework-independent UI widget toolkit with serializable data models and services for widget behavior.",
+  "keywords": [
+    "ui",
+    "widgets",
+    "ui-toolkit",
+    "headless",
+    "framework-agnostic",
+    "typescript",
+    "state-management",
+    "serializable",
+    "selection",
+    "navigation",
+    "lists"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lupupa-stack/kit.git"
+  },
+  "homepage": "https://github.com/lupupa-stack/kit#readme",
+  "bugs": {
+    "url": "https://github.com/lupupa-stack/kit/issues"
+  },
+  "license": "MIT",
+  "author": "Denys Gerasymenko",
   "private": true,
   "type": "module",
   "sideEffects": false,
@@ -37,6 +61,5 @@
     "rxjs": "7.8.2",
     "@lupupa/state": "file:../state",
     "@lupupa/dom-press": "file:../dom-press"
-  },
-  "description": "Serializable widget state and synchronous callback-based selection and navigation services."
+  }
 }
