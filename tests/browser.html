@@ -1,22 +1,81 @@
-<!doctype html><html><head><script type="importmap">{"imports":{"rxjs":"/node_modules/rxjs/dist/esm/index.js","tslib":"/node_modules/tslib/tslib.es6.mjs"}}</script></head><body><div id="root"><i>end</i></div><script type="module">
-import { BehaviorSubject, Subscription } from 'rxjs';
-import { createList } from '/dist/index.js';
+<!doctype html><html><head><script type="importmap">{"imports":{"@lupupa/state":"/node_modules/@lupupa/state/dist/index.js","@lupupa/dom-press":"/node_modules/@lupupa/dom-press/dist/index.js","@lupupa/dom-press/keys":"/node_modules/@lupupa/dom-press/dist/keys/index.js","@lupupa/kit":"/dist/index.js","rxjs":"/node_modules/rxjs/dist/esm/index.js","tslib":"/node_modules/tslib/tslib.es6.mjs"}}</script></head><body><script type="module">
+import { component, entity, createDatabase, observeField, readFields, writeField } from '@lupupa/state';
+import { createSelection, createNavigation, SelectionService, NavigationService } from '@lupupa/kit';
+import { div, button, ul, li, each, on, text, prop, resource, when, mount } from '@lupupa/dom-press';
+import { keys } from '@lupupa/dom-press/keys';
+import { BehaviorSubject, map, finalize, defer } from 'rxjs';
 try {
-const owners = new Map(), records = new Map(); let sequence=0;
-const items = {get:id=>records.get(id)?.value, observe:id=>records.get(id)};
-const entities = {
- get:id=>owners.get(id)?.value, observe:id=>owners.get(id),
- create(){ const id=String(++sequence); records.set(id,new BehaviorSubject(['a'])); owners.set(id,new BehaviorSubject({items:id})); return id; },
- delete(id){ const owner=owners.get(id); if(!owner)return; owners.delete(id); owner.next(undefined); owner.complete(); const record=records.get(id); records.delete(id); record.next(undefined); record.complete(); }
-};
-const root=document.querySelector('#root'), before=root.firstChild, scope=new Subscription(); let id;
-const errors=[];
-createList({entities,items})(context=>{id=context.id;return (parent,before,child)=>{
- const text=document.createTextNode('');parent.insertBefore(text,before);child.add(()=>text.remove());child.add(context.items$.subscribe(v=>text.textContent=v.join(',')));
-};})(root,before,scope,e=>errors.push(e));
-if(root.textContent!=='aend')throw Error('initial insertion');
-records.get(id).next(['b','c']);if(root.textContent!=='b,cend')throw Error('update');
-scope.unsubscribe();if(root.textContent!=='end'||owners.size||records.size||errors.length)throw Error('cleanup');
-window.result='ok';
-} catch(error){window.result=String(error.stack);}
+const assert = (condition, message) => { if (!condition) throw Error(message); };
+const items = component('items', { defaults: () => ['apple', 'pear', 'plum'] });
+const selection = component('selection', { defaults: createSelection });
+const navigation = component('navigation', { defaults: createNavigation });
+const db = createDatabase({ components: { items, selection, navigation }, entities: {
+  list: entity('list', [items, selection, navigation.as('cursor')]),
+}});
+const table = db.entities.list;
+const select = new SelectionService({
+  read: id => readFields(table, id, f => ({ items: f.items, selection: f.selection })),
+  write: (id, value) => writeField(table, id, f => f.selection, value),
+});
+const nav = new NavigationService({
+  read: id => readFields(table, id, f => ({ items: f.items, navigation: f.cursor })),
+  write: (id, value) => writeField(table, id, f => f.cursor, value),
+});
+let subscriptions = 0;
+const perOwner = new Map();
+const observe = (id, selector) => defer(() => {
+  subscriptions++;
+  perOwner.set(id, (perOwner.get(id) ?? 0) + 1);
+  return observeField(table, id, selector).pipe(finalize(() => { subscriptions--; perOwner.set(id, perOwner.get(id) - 1); }));
+});
+const visible = new BehaviorSubject(true), owners = [], errors = [];
+const owner = resource({ create: () => { const id = table.create(); owners.push(id); return id; },
+  dispose: id => { assert(perOwner.get(id) === 0, 'effects before dispose'); table.delete(id); },
+});
+const view = owner(({value: id}) => div(
+  when(visible, () => div(
+    ul(prop('tabIndex', 0), keys([
+      {key: 'ArrowDown', callback: () => nav.next(id)},
+      {key: 'ArrowUp', callback: () => nav.previous(id)},
+      {key: 'Home', callback: () => nav.first(id)},
+      {key: 'End', callback: () => nav.last(id)},
+    ], {repeat: true}), each(observe(id, f => f.items), {
+      key: value => value,
+      render: value => li(button(text(value), on('click', () => select.toggle(id, value.value)))),
+    })),
+    text(observe(id, f => f.selection).pipe(map(s => `selected:${s.selected.join(',')}`))),
+    text(observe(id, f => f.cursor).pipe(map(s => `active:${s.activeId}`))),
+  )),
+));
+const root = document.createElement('div'); document.body.append(root);
+const app = mount(root, view, {onError: error => errors.push(error)});
+assert(root.textContent.includes('applepearplum'), 'initial');
+root.querySelector('button').click();
+assert(root.textContent.includes('selected:apple'), 'click');
+root.querySelector('ul').dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowDown', bubbles: true}));
+assert(root.textContent.includes('active:apple'), 'keys');
+const replacement = db.components.navigation.insert({activeId: 'pear'});
+table.patch(owners[0], {cursor: replacement});
+nav.next(owners[0]);
+assert(root.textContent.includes('active:plum'), 'replacement reference');
+visible.next(false);
+assert(subscriptions === 0 && table.get(owners[0]), 'conditional cleanup preserves owner');
+visible.next(true);
+assert(subscriptions === 3, 'remount subscriptions');
+const secondRoot = document.createElement('div'); document.body.append(secondRoot);
+const second = mount(secondRoot, view, {onError: error => errors.push(error)});
+assert(owners[0] !== owners[1] && subscriptions === 6, 'independent mounts');
+const unrelated = table.create();
+app.unmount(); app.unmount();
+assert(!table.get(owners[0]) && table.get(owners[1]) && table.get(unrelated), 'ownership');
+assert(subscriptions === 3 && secondRoot.querySelectorAll('button').length === 3, 'other mount survives');
+second.unmount();
+assert(subscriptions === 0 && table.get(unrelated) && errors.length === 0, 'final cleanup');
+const external = mount(root, view, {onError: error => errors.push(error)});
+table.delete(owners[2]);
+assert(subscriptions === 0 && root.querySelector('ul'), 'external deletion completes streams, keeps branch');
+external.unmount();
+assert(errors.length === 0 && root.childNodes.length === 0, 'external owner cleanup');
+window.result = 'ok';
+} catch(error) { window.result = String(error.stack); }
 </script></body></html>

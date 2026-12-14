@@ -11,24 +11,27 @@ try {
   const tar = join(directory, readdirSync(directory).find(name => name.endsWith('.tgz')));
 
   writeFileSync(join(directory, 'package.json'), JSON.stringify({ private: true, type: 'module' }));
-  run('npm', ['install', '--ignore-scripts', '--offline', tar]);
+  run('npm', ['install', '--ignore-scripts', '--offline', '--no-audit', '--no-fund', tar]);
   writeFileSync(join(directory, 'check.mjs'), `
-    import { createItems, createSelection, createList } from '@lupupa/kit';
+    import { createItems, createSelection, SelectionService } from '@lupupa/kit';
+    import * as kit from '@lupupa/kit';
 
-    if (createItems().length || createSelection().mode !== 'single' || typeof createList !== 'function') {
+    if (createItems().length || createSelection().mode !== 'single' || typeof SelectionService !== 'function') {
       throw Error('exports');
     }
+    if ('createList' in kit) throw Error('Removed export');
   `);
   run('node', ['check.mjs']);
   writeFileSync(join(directory, 'check.ts'), `
-    import { createList, type ReadTable, type SelectionState } from '@lupupa/kit';
+    import { SelectionService, type SelectionOptions, type SelectionState } from '@lupupa/kit';
 
     const state: SelectionState = { mode: 'single', selected: [] };
-    let table: ReadTable<'id', string[]> | undefined;
+    const options: SelectionOptions<number> = {
+      read: () => ({ items: [], selection: state }), write: () => {},
+    };
 
     void state;
-    void createList;
-    void table;
+    new SelectionService(options).clear(1);
   `);
   run(join(process.cwd(), 'node_modules/.bin/tsc'), [
     '--noEmit',
@@ -50,9 +53,10 @@ try {
     if (text.includes('/Users/') || text.includes('/src/')) throw Error(`Source path in ${file}`);
   }
 
-  const operatorSource = readFileSync(join(dist, 'operators/list.js'), 'utf8');
+  const metadata = JSON.parse(readFileSync(join(directory, 'node_modules/@lupupa/kit/package.json'), 'utf8'));
 
-  if (!operatorSource.includes('from \'rxjs\'')) throw Error('RxJS must remain external');
+  if (metadata.dependencies && Object.keys(metadata.dependencies).length) throw Error('Runtime dependencies');
+  if (readdirSync(dist).includes('operators')) throw Error('Stale operators in package');
   console.log('Tarball consumer passed');
 } finally {
   rmSync(directory, { recursive: true, force: true });

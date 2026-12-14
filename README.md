@@ -1,58 +1,64 @@
 # @lupupa/kit
 
-State and behavior for UI widgets, designed to work with
-[@lupupa/state](https://www.npmjs.com/package/@lupupa/state) for storage and
-[@lupupa/dom-press](https://www.npmjs.com/package/@lupupa/dom-press) for rendering.
+A TypeScript toolkit for UI widgets, with serializable data models and services
+for working with that data. Each widget combines state factories with behavior
+that your application can connect to any storage or rendering library.
 
-Kit provides serializable state factories, selection and navigation services,
-and a declarative list operator that owns its records for the lifetime of a
-mounted view. Your application defines the schema, supplies the tables, and
-chooses how to render and connect user events.
+Kit is independent and has no runtime dependencies. Services access application
+data through synchronous read and write callbacks.
 
-The current API covers lists. Selection and navigation can also be used
-independently of the list operator. Kit uses structural contracts rather than
-importing either companion package: RxJS is its only runtime dependency.
+The current API provides item lists, selection, and navigation. The examples
+below demonstrate these capabilities.
 
-## Package setup
-
-The package provides ES modules and TypeScript declarations targeting ES2022.
-Importing it in Node does not access `document` or `window`.
-
-This repository is currently marked `private: true`. To use a local build:
-
-```sh
-# In this repository:
-npm ci
-npm pack
-
-# In your application; replace the path with the generated archive:
-npm install /path/to/lupupa-kit-0.1.0.tgz @lupupa/state @lupupa/dom-press rxjs
-```
-
-The following examples use the companion packages. Other storage and rendering
-implementations can supply the same contracts without adapters tied to a database.
-
-## Define your schema
-
-Use the factories as component defaults. Each call returns fresh data, including
-fresh arrays. A list entity connects its components by ID:
+## Usage
 
 ```ts
-import { component, entity, createDatabase } from '@lupupa/state';
-import { createItems, createSelection, createNavigation } from '@lupupa/kit';
+import {
+  createSelection,
+  createNavigation,
+  SelectionService,
+  NavigationService,
+} from '@lupupa/kit';
 
-const items = component('items', { defaults: createItems });
-const selection = component('selection', { defaults: createSelection });
-const navigation = component('navigation', { defaults: createNavigation });
-const listEntity = entity('list', [items, selection, navigation]);
+const lists = new Map([
+  ['fruit', {
+    items: ['apple', 'pear', 'plum'],
+    selection: createSelection(),
+    navigation: createNavigation(),
+  }],
+]);
 
-const db = createDatabase({
-  components: { items, selection, navigation },
-  entities: { list: listEntity },
+function getList(id: string) {
+  const list = lists.get(id);
+
+  if (!list) throw new Error(`Unknown list: ${id}`);
+
+  return list;
+}
+
+const selection = new SelectionService({
+  read: (id: string) => getList(id),
+  write: (id, value) => { getList(id).selection = value; },
 });
+
+const navigation = new NavigationService({
+  read: (id: string) => getList(id),
+  write: (id, value) => { getList(id).navigation = value; },
+});
+
+selection.choose('fruit', 'pear');
+// getList('fruit').selection: { mode: 'single', selected: ['pear'] }
+
+navigation.next('fruit');
+// getList('fruit').navigation: { activeId: 'apple' }
 ```
 
-The initial values are:
+Selection and navigation are independent: moving the active item does not change
+the selection. Rendering and event handling belong to your application.
+
+## State factories
+
+Each call returns independent, serializable data with fresh arrays.
 
 | Factory | Initial value |
 | --- | --- |
@@ -61,67 +67,42 @@ The initial values are:
 | `createNavigation()` | `{ activeId: null }` |
 
 Items are unique string IDs in display order. Store labels and other item data
-separately in your application. Selection and navigation are independent: moving
-the active item does not change the selection.
+separately in your application.
 
-## Change selection and navigation
+## Service callbacks
 
-Continuing with the schema above, pass the relevant tables to each service.
-The services do not create records, subscribe to streams, or retain state copies.
+Both services accept `read(id)` and `write(id, value)`:
 
-```ts
-import { SelectionService, NavigationService } from '@lupupa/kit';
+- Selection reads `{ items, selection }` and writes a `SelectionState`.
+- Navigation reads `{ items, navigation }` and writes a `NavigationState`.
 
-const selectionService = new SelectionService({
-  entities: db.entities.list,
-  items: db.components.items,
-  selection: db.components.selection,
-});
-const navigationService = new NavigationService({
-  entities: db.entities.list,
-  items: db.components.items,
-  navigation: db.components.navigation,
-});
+Read snapshots may be deeply readonly. IDs are inferred from the callbacks and
+can be branded strings, numbers, objects, or other keys.
 
-const ownerId = db.entities.list.create();
-const owner = db.entities.list.get(ownerId)!;
+Every action reads the current snapshot exactly once and writes at most once,
+only when the result changes. Services never mutate snapshots or argument arrays.
+Callbacks are synchronous; errors propagate to the caller without retries.
 
-db.components.items.set(owner.items, ['apple', 'pear', 'plum']);
+Your callbacks handle storage access and missing records. Kit validates item
+uniqueness and behavior rules. Services do not retain snapshots, subscribe to
+changes, or automatically update state after external writes. Reads and writes
+are separate operations with no transaction guarantee.
 
-selectionService.choose(ownerId, 'apple');
-// { mode: 'single', selected: ['apple'] }
-
-selectionService.setMode(ownerId, 'multiple');
-selectionService.toggle(ownerId, 'pear');
-// { mode: 'multiple', selected: ['apple', 'pear'] }
-
-selectionService.set(ownerId, ['plum', 'apple', 'plum']);
-// { mode: 'multiple', selected: ['plum', 'apple'] }
-
-navigationService.next(ownerId); // activeId: 'apple'
-navigationService.next(ownerId); // activeId: 'pear'
-navigationService.last(ownerId); // activeId: 'plum'
-
-selectionService.clear(ownerId);
-db.entities.list.delete(ownerId);
-```
-
-### Selection API
+## Selection
 
 | Method | Behavior |
 | --- | --- |
 | `choose(id, itemId)` | Replace the selection in single mode; add the item in multiple mode. |
-| `toggle(id, itemId)` | Remove a selected item or add an unselected item; single mode keeps at most one. |
-| `set(id, itemIds)` | Remove duplicates, preserve first-occurrence order, then replace the selection. |
+| `toggle(id, itemId)` | Remove a selected item or add an unselected item. Single mode keeps at most one. |
+| `set(id, itemIds)` | Deduplicate, preserve first-occurrence order, and replace the selection. |
 | `clear(id)` | Clear the selection. |
 | `setMode(id, mode)` | Change mode; switching to single keeps the first valid selected ID. |
 
-Passing several distinct IDs to `set` in single mode throws. Incoming IDs must
-belong to items. Before applying an action, the service removes old selected IDs
-that no longer belong to items. External writes to items do not trigger automatic
-selection cleanup; the next service call restores consistency.
+Incoming IDs must belong to items. Passing several distinct IDs to `set` in single
+mode throws. Each action removes stale selected IDs that no longer belong to
+items. External changes alone do not trigger cleanup.
 
-### Navigation API
+## Navigation
 
 | Method | Behavior |
 | --- | --- |
@@ -130,175 +111,150 @@ selection cleanup; the next service call restores consistency.
 | `next(id)` | Move forward, stopping at the last item. |
 | `previous(id)` | Move backward, stopping at the first item. |
 
-An empty list produces `activeId: null`. Both `next` and `previous` start at the
-first item when the current active ID is missing or no longer belongs to items.
+Empty items produce `activeId: null`. Both `next` and `previous` start at the first
+item when the current active ID is missing or no longer belongs to items.
 
-Each service call reads the current entity references and components again, so
-replacing a component reference is respected on the next call. Missing records,
-duplicate items, and invalid incoming IDs throw synchronously before writing.
-Each call writes only its own state component, at most once; unchanged results
-are not written. Snapshots are never mutated.
+## Compatibility
 
-## Render a list with DOM Press
+Kit works with any storage or rendering library. It can also be used with:
 
-This example continues with the same database and services. The list operator
-creates a new entity on mount. Populate its items in `build`, then return a
-DOM Press node:
+- **@lupupa/state** for storage and observation:
+  [GitHub](https://github.com/lupupa-stack/state) · [npm](https://www.npmjs.com/package/@lupupa/state)
+- **@lupupa/dom-press** for rendering and resource lifetimes:
+  [GitHub](https://github.com/lupupa-stack/dom-press) · [npm](https://www.npmjs.com/package/@lupupa/dom-press)
+
+These libraries are optional and are not runtime dependencies of Kit.
+
+## Integration with State and DOM Press
+
+This browser example uses State for storage and observation, Kit for selection
+and navigation, and DOM Press for rendering and resource ownership. Click a fruit
+to toggle its selection. Focus the list and use the arrow keys, Home, or End to
+move the active item.
 
 ```ts
-import { createList } from '@lupupa/kit';
-import { button, div, each, li, mount, on, text, ul } from '@lupupa/dom-press';
+import {
+  component, entity, createDatabase,
+  observeField, readFields, writeField,
+} from '@lupupa/state';
+
+import {
+  createSelection, createNavigation,
+  SelectionService, NavigationService,
+} from '@lupupa/kit';
+
+import {
+  html, head, title, body,
+  button, div, each, li, mount, on, prop, resource, text, ul,
+} from '@lupupa/dom-press';
+
+import { keys } from '@lupupa/dom-press/keys';
+
 import { map } from 'rxjs';
 
-const list = createList({
-  entities: db.entities.list,
-  items: db.components.items,
+const items = component('items', {
+  defaults: (): string[] => ['apple', 'pear', 'plum'],
 });
 
-const view = list(({ id, items$ }) => {
-  const record = db.entities.list.get(id)!;
+const selection = component('selection', { defaults: createSelection });
 
-  db.components.items.set(record.items, ['apple', 'pear', 'plum']);
-  selectionService.setMode(id, 'multiple');
+const navigation = component('navigation', { defaults: createNavigation });
 
-  const selected$ = db.components.selection.observe(record.selection).pipe(
-    map(state => state?.selected.join(', ') || 'none'),
-  );
-  const active$ = db.components.navigation.observe(record.navigation).pipe(
-    map(state => state?.activeId ?? 'none'),
-  );
+const db = createDatabase({
+  components: { items, selection, navigation },
+  entities: {
+    list: entity('list', [items, selection, navigation.as('cursor')]),
+  },
+});
 
-  return div(
-    ul(each(items$, {
-      key: itemId => itemId,
-      render: item$ => li(button(
-        text(item$),
-        on('click', () => selectionService.toggle(id, item$.value)),
+type ListId = ReturnType<typeof db.entities.list.create>;
+
+// Application readers return lazy observables.
+const lists = {
+  items: (id: ListId) =>
+    observeField(db.entities.list, id, fields => fields.items),
+  selection: (id: ListId) =>
+    observeField(db.entities.list, id, fields => fields.selection),
+  cursor: (id: ListId) =>
+    observeField(db.entities.list, id, fields => fields.cursor),
+};
+
+// Configure storage access once for the application.
+const selectionService = new SelectionService({
+  read: (id: ListId) => readFields(db.entities.list, id, fields => ({
+    items: fields.items,
+    selection: fields.selection,
+  })),
+  write: (id: ListId, value) =>
+    writeField(db.entities.list, id, fields => fields.selection, value),
+});
+
+const navigationService = new NavigationService({
+  read: (id: ListId) => readFields(db.entities.list, id, fields => ({
+    items: fields.items,
+    navigation: fields.cursor,
+  })),
+  write: (id: ListId, value) =>
+    writeField(db.entities.list, id, fields => fields.cursor, value),
+});
+
+const list = resource({
+  create: () => db.entities.list.create(),
+  dispose: (id: ListId) => db.entities.list.delete(id),
+});
+
+const app = mount(
+  document,
+  html(
+    head(title('Fruit')),
+    body(
+      list(({ value: id }) => div(
+        ul(
+          prop('tabIndex', 0),
+          keys([
+            { key: 'ArrowDown', callback: () => navigationService.next(id) },
+            { key: 'ArrowUp', callback: () => navigationService.previous(id) },
+            { key: 'Home', callback: () => navigationService.first(id) },
+            { key: 'End', callback: () => navigationService.last(id) },
+          ], { repeat: true }),
+          each(lists.items(id), {
+            key: itemId => itemId,
+            render: item$ => li(button(
+              text(item$),
+              on('click', () => selectionService.toggle(id, item$.value)),
+            )),
+          }),
+        ),
+        text(lists.cursor(id).pipe(
+          map(cursor => `Active: ${cursor.activeId ?? '—'}`),
+        )),
+        text(lists.selection(id).pipe(
+          map(value => `Selected: ${value.selected.join(', ')}`),
+        )),
+        button(
+          text('Previous'),
+          on('click', () => navigationService.previous(id)),
+        ),
+        button(
+          text('Next'),
+          on('click', () => navigationService.next(id)),
+        ),
       )),
-    })),
-    div(text('Selected: ', selected$)),
-    div(text('Active: ', active$)),
-    button(text('Previous'), on('click', () => navigationService.previous(id))),
-    button(text('Next'), on('click', () => navigationService.next(id))),
-  );
-});
+    ),
+  ),
+  { onError: error => console.error(error) },
+);
 
-const app = mount(document.body, view, { onError: error => console.error(error) });
-
-// When the application no longer needs this view:
+// When the page is no longer needed:
 app.unmount();
 ```
 
-`createList` and `list(build)` only describe the view; neither creates records.
-Every mount creates an independent owner and calls `build` with its ID and
-`items$`. A simple list needs only an `items` component; selection and navigation
-are optional capabilities supplied by your schema.
+The read/write callbacks connect Kit to State. `observeField` supplies updates to
+DOM Press, while `resource` creates an entity for each mount and deletes it when
+that branch is unmounted. DOM Press closes the branch's subscriptions and event
+handlers before disposing the entity.
 
-`items$` synchronously emits the current readonly array to each subscriber and
-then emits updates. If the entity's `items` reference changes, the operator
-unsubscribes from the old component and observes the replacement.
+## Package format
 
-Kit creates no HTML wrapper and does not render individual items. In this
-example, DOM Press supplies the elements, keyed rendering, and event handlers.
-Keyboard bindings, focus, scrolling, and ARIA behavior remain application concerns.
-
-### Ownership and cleanup
-
-The mounted operator owns the entity it creates. Its table must atomically
-create the entity and required components with their defaults, and atomically
-delete the entity and owned components. With `@lupupa/state`, component relations
-use `onOwnerDelete('delete')` by default. Keep operator-owned records private:
-external references must not block their deletion.
-
-Unmounting closes child effects and internal subscriptions before deleting the
-owner. External deletion of the owner also ends the view and completes `items$`;
-the operator never recreates that owner. Cleanup is idempotent and affects only
-this operator's branch. After cleanup, new `items$` subscribers receive completion
-without values or new table subscriptions.
-
-Missing items, duplicate IDs, stream errors, and exceptions from creation,
-`build`, or the child operator stop the list, release resources, and call `report`.
-Cleanup errors are also reported while remaining cleanup steps are attempted.
-Use an error handler that does not throw.
-
-## Structural contracts
-
-All public contracts and option types are exported from `@lupupa/kit`.
-IDs are independent string type parameters: an entity ID and each component ID
-can have different branded types. Extra record fields and table methods are allowed.
-
-| Contract | Methods |
-| --- | --- |
-| `ReadTable<Id, Value>` | `get(id)`, `observe(id)` |
-| `WriteTable<Id, Value>` | Read methods plus `set(id, value)` |
-| `OwnedTable<Id, Value>` | Read methods plus `create()`, `delete(id)` |
-
-`get` returns a deeply readonly snapshot or `undefined`. `observe` immediately
-emits the current snapshot, then updates. Missing or deleted records emit
-`undefined` and complete. `set` replaces an existing record and throws if it is
-missing. Operations are synchronous; state changes before notifications.
-Subscribers may write during notification delivery, so adapters must support
-reentrancy and may queue notifications. Deleted IDs must not be reused during
-the lifetime of services or operators.
-
-Each capability requires only the methods it uses:
-
-| Capability | Entity fields / methods | Component methods |
-| --- | --- | --- |
-| `SelectionService` | `items`, `selection` / `get` | items: `get`; selection: `get`, `set` |
-| `NavigationService` | `items`, `navigation` / `get` | items: `get`; navigation: `get`, `set` |
-| `createList` | `items` / `get`, `observe`, `create`, `delete` | items: `get`, `observe` |
-
-The common rendering protocol is structurally compatible with DOM Press nodes:
-
-```ts
-import type { Subscription } from 'rxjs';
-
-type ViewOperator = (
-  parent: HTMLElement,
-  before: ChildNode | null,
-  scope: Subscription,
-  report: (error: unknown) => void,
-) => void;
-```
-
-A custom renderer inserts before `before` (or appends when it is `null`) and
-registers subscriptions, listeners, and DOM removal with `scope`. An already
-closed scope prevents mounting. List-specific context is `{ id, items$ }`;
-other widgets do not need to adopt that context or entity structure.
-
-## Scope of the current API
-
-The package does not provide a database, schema declarations, an application,
-or an item renderer. Tooltips, popups, tables, range selection, select-all,
-virtualization, loading, and automatic synchronization after external state
-writes are outside the current implementation.
-
-## Development
-
-```sh
-npm ci
-npm run typecheck
-npm run lint
-npm run lint:fix
-npm test
-npm run build
-npx playwright install chromium
-npm run test:browser
-npm run test:package
-```
-
-`prepack` runs type checks, lint, unit tests, and the build. The browser smoke
-test checks insertion order, updates, and teardown. The package test installs a
-real tarball into a temporary consumer and checks Node imports, declarations,
-and external RxJS imports. Only `dist`, README, and package metadata are packed;
-test fixtures and scripts are not shipped.
-
-ESLint and `@stylistic` handle formatting without Prettier. Rules enforce blank
-lines between declarations, place top-level types and interfaces at the bottom,
-check a 120-character line limit, and reject nested ternary expressions.
-`lint:fix` fixes formatting; arbitrary long expressions need manual restructuring.
-Source imports use `@/` for `src` and `@tests/` for test fixtures. The build
-rewrites aliases in JavaScript and declarations, so consumers need no alias setup.
-
-License and publication metadata must be established before publishing.
+Kit provides ES modules and TypeScript declarations targeting ES2022. Importing
+it in Node does not access `document` or `window`.

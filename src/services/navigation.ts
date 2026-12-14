@@ -1,33 +1,32 @@
-import type { Getter, WriteTable } from '@/contracts/tables.js';
+import type { DeepReadonly } from '@/data/readonly.js';
+import type { createItems } from '@/data/items.js';
 
 import type { NavigationState } from '@/data/navigation.js';
 
-import { required, validateItems } from '@/services/shared.js';
+import { validateItems } from '@/services/shared.js';
 
-export class NavigationService<E extends string, I extends string, N extends string> {
-  constructor(private readonly tables: NavigationOptions<E, I, N>) {}
-  next(id: E): void {
+export class NavigationService<Id> {
+  constructor(private readonly options: NavigationOptions<Id>) {}
+  next(id: Id): void {
     this.move(id, 'next');
   }
 
-  previous(id: E): void {
+  previous(id: Id): void {
     this.move(id, 'previous');
   }
 
-  first(id: E): void {
+  first(id: Id): void {
     this.move(id, 'first');
   }
 
-  last(id: E): void {
+  last(id: Id): void {
     this.move(id, 'last');
   }
 
-  private move(id: E, direction: 'next' | 'previous' | 'first' | 'last'): void {
-    const entity = required(this.tables.entities.get(id), 'owner');
-    const items = required(this.tables.items.get(entity.items), 'items');
+  private move(id: Id, direction: 'next' | 'previous' | 'first' | 'last'): void {
+    const { items, navigation: old } = this.options.read(id);
 
     validateItems(items);
-    const old = required(this.tables.navigation.get(entity.navigation), 'navigation');
     const current = old.activeId === null ? -1 : items.indexOf(old.activeId);
     let index = 0;
 
@@ -41,12 +40,16 @@ export class NavigationService<E extends string, I extends string, N extends str
 
     const activeId = items[index] ?? null;
 
-    if (activeId !== old.activeId) this.tables.navigation.set(entity.navigation, { activeId });
+    if (activeId !== old.activeId) this.options.write(id, { activeId });
   }
 }
 
-export type NavigationOptions<E extends string, I extends string, N extends string> = {
-  entities: Getter<E, { items: I; navigation: N }>;
-  items: Getter<I, string[]>;
-  navigation: Pick<WriteTable<N, NavigationState>, 'get' | 'set'>;
+export type NavigationSnapshot = DeepReadonly<{
+  items: ReturnType<typeof createItems>;
+  navigation: NavigationState;
+}>;
+
+export type NavigationOptions<Id> = {
+  read(id: Id): NavigationSnapshot;
+  write(id: Id, value: NavigationState): void;
 };

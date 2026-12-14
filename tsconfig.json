@@ -18,6 +18,9 @@
       ],
       "@tests/*": [
         "tests/*"
+      ],
+      "@lupupa/kit": [
+        "src/index.ts"
       ]
     }
   },

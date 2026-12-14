@@ -1,43 +1,67 @@
-import { createList, SelectionService, NavigationService } from '@/index.js';
+import { SelectionService, NavigationService, createSelection, createNavigation } from '@/index.js';
+import type { SelectionOptions, SelectionSnapshot } from '@/index.js';
 
-import type { OwnedTable, ReadTable, WriteTable, SelectionState, NavigationState } from '@/index.js';
+declare const id: Id;
+declare const wrong: OtherId;
+declare const snapshot: SelectionSnapshot;
 
-declare const entities: OwnedTable<E, { items: I; selection: S; navigation: N; extra: number }>;
+const options: SelectionOptions<Id> = {
+  read: (key: Id) => {
+    void key;
 
-declare const items: ReadTable<I, string[]>;
+    return snapshot;
+  },
+  write: (_id, value) => {
+    value.selected.push('a');
+  },
+};
+const selection = new SelectionService(options);
 
-declare const selection: WriteTable<S, SelectionState>;
+selection.clear(id);
+// @ts-expect-error incompatible branded ID
+selection.clear(wrong);
+// @ts-expect-error deeply readonly array
+snapshot.selection.selected.push('a');
+// @ts-expect-error readonly items
+snapshot.items.push('b');
+// @ts-expect-error incorrect write state
+options.write(id, createNavigation());
+// @ts-expect-error async reads are unsupported
+new SelectionService({ read: async () => snapshot, write: options.write });
+new NavigationService({
+  read: (key: number) => {
+    void key;
 
-declare const navigation: WriteTable<N, NavigationState>;
+    return { items: ['a'] as const, navigation: createNavigation() };
+  },
+  write: (_id, value) => {
+    const active: string | null = value.activeId;
 
-declare const id: E;
+    void active;
+  },
+}).next(1);
+new SelectionService({
+  read: (key: object) => {
+    void key;
 
-declare const wrong: I;
+    return { items: [], selection: createSelection() };
+  },
+  write: () => {},
+}).clear({});
 
-const s = new SelectionService({ entities, items, selection });
+new SelectionService({
+  read: (key: Id) => {
+    void key;
 
-s.clear(id);
-
-// @ts-expect-error independently branded owner ID
-s.clear(wrong);
-
-new NavigationService({ entities, items, navigation }).next(id);
-
-createList({ entities, items })((context) => {
-  const inferred: E = context.id;
-
-  void inferred;
-
-  return () => {};
+    return snapshot;
+  },
+  // @ts-expect-error write cannot accept an incompatible ID
+  write: (_key: OtherId, _value) => {
+    void _key;
+    void _value;
+  },
 });
 
-// @ts-expect-error selection table has incompatible ID
-new SelectionService({ entities, items, selection: navigation });
+type Id = string & { readonly owner: unique symbol };
 
-type E = string & { readonly entity: unique symbol };
-
-type I = string & { readonly items: unique symbol };
-
-type S = string & { readonly selection: unique symbol };
-
-type N = string & { readonly navigation: unique symbol };
+type OtherId = string & { readonly other: unique symbol };
