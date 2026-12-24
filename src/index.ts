@@ -9,3 +9,5 @@ export * from '@/data/navigation.js';
 export * from '@/services/selection.js';
 
 export * from '@/services/navigation.js';
+
+export * from '@/dom/resource.js';
