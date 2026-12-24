@@ -10,7 +10,7 @@ Kit предоставляет фабрики сериализуемого со�
 Сервисы получают синхронные колбеки чтения и записи. Они не знают о базе,
 таблицах, ссылках компонентов, схеме, стримах или DOM.
 
-State разрешает ссылки и предоставляет observeField/readField/readFields/writeField
+State разрешает ссылки и предоставляет read$/read/readMany/write
 с типизированными селекторами. DOM Press предоставляет resource, время жизни
 дерева, each/text и keys с индивидуальными обработчиками.
 
@@ -84,134 +84,13 @@ type NavigationOptions<Id> = {
   сохранить validateItems и проверки поведения.
 - Проверить зависимости: если RxJS больше не используется в runtime Kit, убрать
   runtime dependency и обновить lockfile. Не добавлять runtime зависимости на
-  State или DOM Press. Для интеграционных проверок допустимы dev-зависимости.
+  State или DOM Press. Интеграция описана в README.
 - Это изменение публичного API: обновить package metadata/версию по принятому
   порядку релиза и явно описать миграцию. Не сохранять скрытый старый путь с таблицами.
 
-## 4. Полный будущий пример для README
+## 4. Пример интеграции
 
-Пример ниже использует API из соседних планов, который сначала нужно реализовать.
-У resource общий контекст `{ value }`, поэтому ID извлекаем через `{ value: id }`.
-keys импортируется из отдельного entry point и получает колбек на каждый паттерн.
-
-```ts
-import {
-  component, entity, createDatabase,
-  observeField, readFields, writeField,
-} from '@lupupa/state';
-import {
-  createSelection, createNavigation,
-  SelectionService, NavigationService,
-} from '@lupupa/kit';
-import {
-  html, head, title, body,
-  button, div, each, li, mount, on, prop, resource, text, ul,
-} from '@lupupa/dom-press';
-import { keys } from '@lupupa/dom-press/keys';
-import { map } from 'rxjs';
-
-const items = component('items', {
-  defaults: (): string[] => ['apple', 'pear', 'plum'],
-});
-const selection = component('selection', { defaults: createSelection });
-const navigation = component('navigation', { defaults: createNavigation });
-
-const db = createDatabase({
-  components: { items, selection, navigation },
-  entities: {
-    list: entity('list', [items, selection, navigation.as('cursor')]),
-  },
-});
-
-type ListId = ReturnType<typeof db.entities.list.create>;
-
-// Явный ридер приложения. Вызов метода только создаёт ленивый Observable.
-const lists = {
-  items: (id: ListId) =>
-    observeField(db.entities.list, id, fields => fields.items),
-  selection: (id: ListId) =>
-    observeField(db.entities.list, id, fields => fields.selection),
-  cursor: (id: ListId) =>
-    observeField(db.entities.list, id, fields => fields.cursor),
-};
-
-// Одна настройка сервисов для всего приложения.
-const selectionService = new SelectionService({
-  read: (id: ListId) => readFields(db.entities.list, id, fields => ({
-    items: fields.items,
-    selection: fields.selection,
-  })),
-  write: (id: ListId, value) =>
-    writeField(db.entities.list, id, fields => fields.selection, value),
-});
-
-const navigationService = new NavigationService({
-  read: (id: ListId) => readFields(db.entities.list, id, fields => ({
-    items: fields.items,
-    navigation: fields.cursor,
-  })),
-  write: (id: ListId, value) =>
-    writeField(db.entities.list, id, fields => fields.cursor, value),
-});
-
-const list = resource({
-  create: () => db.entities.list.create(),
-  dispose: (id: ListId) => db.entities.list.delete(id),
-});
-
-const app = mount(
-  document,
-  html(
-    head(title('Fruit')),
-    body(
-      list(({ value: id }) => div(
-        ul(
-          prop('tabIndex', 0),
-          keys([
-            { key: 'ArrowDown', callback: () => navigationService.next(id) },
-            { key: 'ArrowUp', callback: () => navigationService.previous(id) },
-            { key: 'Home', callback: () => navigationService.first(id) },
-            { key: 'End', callback: () => navigationService.last(id) },
-          ], { repeat: true }),
-          each(lists.items(id), {
-            key: itemId => itemId,
-            render: item$ => li(button(
-              text(item$),
-              on('click', () => selectionService.toggle(id, item$.value)),
-            )),
-          }),
-        ),
-        text(lists.cursor(id).pipe(
-          map(cursor => `Активный: ${cursor.activeId ?? '—'}`),
-        )),
-        text(lists.selection(id).pipe(
-          map(value => `Выбрано: ${value.selected.join(', ')}`),
-        )),
-        button(
-          text('Previous'),
-          on('click', () => navigationService.previous(id)),
-        ),
-        button(
-          text('Next'),
-          on('click', () => navigationService.next(id)),
-        ),
-      )),
-    ),
-  ),
-  { onError: error => console.error(error) },
-);
-
-// В момент завершения жизни страницы:
-app.unmount();
-```
-
-В README объяснить: `each` и `text` владеют подписками через scope; `keys` владеет
-своими обработчиками; resource закрывает эффекты ветки до dispose сущности.
-Скрытие отдельного дочернего отображения освобождает его подписки, но не удаляет
-ресурс, пока жив сам resource. Прямое удаление DOM не заменяет закрытие scope.
-Внешнее удаление сущности завершает стримы State, но само по себе не удаляет
-ветку resource: автоматическое наблюдение владельца не входит в новый контракт.
-Переменная `state = lists.observe(id)`, EntityReader и observeOwner не нужны.
+Пример приложения приведён в [README](README.md#integration-with-state-and-dom-press).
 
 ## 5. Проверки
 
@@ -220,28 +99,22 @@ app.unmount();
   лишних записей. Проверить свежий read при каждом действии и ошибки колбеков.
 - Добавить type-тесты вывода Id, readonly входов, неверного состояния write и
   несовместимых ID. Компонентные ID больше не фигурируют в публичных контрактах.
-- Обновить fixtures, tests/types.ts, browser и package consumers: убрать старый
+- Обновить fixtures, tests/types.ts и package consumers: убрать старый
   createList и таблицы. Проверить весь репозиторий на ссылки на удалённый API.
-- Перенести относящиеся к общему владению проверки list в DOM Press, а проверки
-  наблюдения и замены ссылок — в State. В Kit оставить интеграционный smoke test
-  полного примера, если он нужен для проверки взаимодействия библиотек.
-- Интеграция с реальными новыми версиями: начальные значения, click/keys, вывод
-  выбора/навигации, замена ссылки, удаление условной ветки, независимые mounts,
-  отсутствие подписок после cleanup и удаление только принадлежащих ветке записей.
+- Проверки владения ресурсом находятся в DOM Press, а проверки наблюдения и
+  замены ссылок — в State.
 - Проверить Node import без document/window, сборку деклараций и tarball consumer.
 - Выполнить npm run typecheck, npm run lint, npm test, npm run build,
-  npm run test:browser и npm run test:package после обновления их сценариев.
+  npm run test:package.
 
 ## 6. Порядок внедрения и готовность
 
 1. Реализовать и проверить функции State и resource/keys в DOM Press.
 2. Переписать сервисы Kit и unit/type-тесты на read/write.
 3. Удалить createList и неиспользуемые контракты/зависимости, обновить сборку.
-4. Заменить README целиком с учётом новой архитектуры и сквозного примера выше;
+4. Обновить README и пример интеграции;
    удалить устаревшие разделы List operator и Structural contracts с таблицами.
-5. Проверить пример на реальных декларациях новых библиотек, обновить browser/
-   package проверки и подготовить заметки по миграции.
+5. Проверить публичную сборку и подготовить заметки по миграции.
 
 Работа завершена, когда production-код Kit не обращается к таблицам или базе,
-владение ресурсом находится в DOM Press, чтение связей находится в State, а полный
-пример компилируется и проходит проверку поведения и очистки.
+владение ресурсом находится в DOM Press, а чтение связей находится в State.

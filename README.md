@@ -129,7 +129,7 @@ Kit works with any storage or rendering library. It can also be used with:
 - **@lupupa/dom-press** for rendering and resource lifetimes:
   [GitHub](https://github.com/lupupa-stack/dom-press) · [npm](https://www.npmjs.com/package/@lupupa/dom-press)
 
-These libraries are optional and are not runtime dependencies of Kit.
+Install these libraries in the application that uses them.
 
 ## Integration with State and DOM Press
 
@@ -141,7 +141,7 @@ move the active item.
 ```ts
 import {
   component, entity, createDatabase,
-  observeField, readFields, writeField,
+  read$, readMany, write,
 } from '@lupupa/state';
 
 import {
@@ -167,10 +167,8 @@ const selection = component('selection', { defaults: createSelection });
 const navigation = component('navigation', { defaults: createNavigation });
 
 const db = createDatabase({
-  components: { items, selection, navigation },
-  entities: {
-    list: entity('list', [items, selection, navigation.as('cursor')]),
-  },
+  components: [items, selection, navigation],
+  entities: [entity('list', [items, selection, navigation.as('cursor')])],
 });
 
 type ListId = ReturnType<typeof db.entities.list.create>;
@@ -178,36 +176,33 @@ type ListId = ReturnType<typeof db.entities.list.create>;
 // Application readers return lazy observables.
 const lists = {
   items: (id: ListId) =>
-    observeField(db.entities.list, id, fields => fields.items),
+    read$(db.entities.list, id, fields => fields.items),
   selection: (id: ListId) =>
-    observeField(db.entities.list, id, fields => fields.selection),
+    read$(db.entities.list, id, fields => fields.selection),
   cursor: (id: ListId) =>
-    observeField(db.entities.list, id, fields => fields.cursor),
+    read$(db.entities.list, id, fields => fields.cursor),
 };
 
 // Configure storage access once for the application.
 const selectionService = new SelectionService({
-  read: (id: ListId) => readFields(db.entities.list, id, fields => ({
+  read: (id: ListId) => readMany(db.entities.list, id, fields => ({
     items: fields.items,
     selection: fields.selection,
   })),
   write: (id: ListId, value) =>
-    writeField(db.entities.list, id, fields => fields.selection, value),
+    write(db.entities.list, id, fields => fields.selection, value),
 });
 
 const navigationService = new NavigationService({
-  read: (id: ListId) => readFields(db.entities.list, id, fields => ({
+  read: (id: ListId) => readMany(db.entities.list, id, fields => ({
     items: fields.items,
     navigation: fields.cursor,
   })),
   write: (id: ListId, value) =>
-    writeField(db.entities.list, id, fields => fields.cursor, value),
+    write(db.entities.list, id, fields => fields.cursor, value),
 });
 
-const list = resource({
-  create: () => db.entities.list.create(),
-  dispose: (id: ListId) => db.entities.list.delete(id),
-});
+const list = resource(db.entities.list.createResource);
 
 const app = mount(
   document,
@@ -255,7 +250,7 @@ const app = mount(
 app.unmount();
 ```
 
-The read/write callbacks connect Kit to State. `observeField` supplies updates to
+The read/write callbacks connect Kit to State. `read$` supplies updates to
 DOM Press, while `resource` creates an entity for each mount and deletes it when
 that branch is unmounted. DOM Press closes the branch's subscriptions and event
 handlers before disposing the entity.
